@@ -43,6 +43,7 @@ def main_keyboard() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text="✨ Прогноз наблюдений на сегодня")],
             [KeyboardButton(text="📍 Выбрать город"), KeyboardButton(text="🌐 Ввести координаты")],
+            [KeyboardButton(text="📡 Отправить текущую геопозицию", request_location=True)],
             [KeyboardButton(text="💡 Указать класс Бортля")],
         ],
         resize_keyboard=True
@@ -126,10 +127,6 @@ def moon_phase_name(day: int) -> str:
 
 
 def moon_illumination_fraction(phase_days: float) -> float:
-    """
-    Грубая оценка освещённости диска Луны по фазе (0..29.53 дней).
-    Возвращает число от 0.0 до 1.0.
-    """
     synodic_month = 29.53
     phase = phase_days % synodic_month
     return 0.5 * (1 - math.cos(2 * math.pi * phase / synodic_month))
@@ -211,7 +208,6 @@ def format_tonight(lat: float, lon: float, tz_name: str, bortle: int | None = No
         for t in hourly["time"]
     ]
 
-    # собираем данные только по облачности в нужном интервале
     items = []
     for t, cc in zip(times, hourly["cloudcover"]):
         if start <= t <= end:
@@ -246,7 +242,6 @@ def format_tonight(lat: float, lon: float, tz_name: str, bortle: int | None = No
         comment = sky_comment(cc)
         lines.append(f"  • {h} — облака {cc}% ({comment})")
 
-    # общий вывод по ночи
     lines.append("")
     clouds = [cc for _, cc in items]
 
@@ -262,19 +257,18 @@ def format_tonight(lat: float, lon: float, tz_name: str, bortle: int | None = No
     return "\n".join(lines)
 
 
-# === ХЕНДЛЕРЫ ===
 
 @dp.message(Command("start"))
 async def start_cmd(message: Message):
     chat = get_chat(message.chat.id)
     if not chat:
-        # при первом заходе — дефолтная локация, без заданного Бортля
         upsert_chat(message.chat.id, DEFAULT_LAT, DEFAULT_LON, DEFAULT_TZ)
 
     await message.answer(
         "Привет! Я <b>Astro Alerts</b>.\n\n"
         "Как задать локацию:\n"
         "• Нажми <b>«📍 Выбрать город»</b> — популярные города по кнопке.\n"
+        "• Нажми <b>«📡 Отправить текущую геопозицию»</b> — чтобы поделиться точными координатами.\n"
         "• Или <b>«🌐 Ввести координаты»</b> — если знаешь широту и долготу.\n\n"
         "Также можно вручную:\n"
         "<code>/setloc 55.7558 37.6173 Europe/Moscow</code>\n\n"
@@ -284,6 +278,29 @@ async def start_cmd(message: Message):
         "<code>/setbortle 1-9</code>\n"
         "или через кнопку «💡 Указать класс Бортля».\n\n"
         f"Ваш <b>chat_id</b>: <code>{message.chat.id}</code>",
+        parse_mode="HTML",
+        reply_markup=main_keyboard()
+    )
+
+
+# лока автомат
+@dp.message(F.location)
+async def handle_location(message: Message):
+    lat = message.location.latitude
+    lon = message.location.longitude
+    
+    # текущий проверка если есть
+    chat = get_chat(message.chat.id)
+    tz_name = chat["tz"] if chat else DEFAULT_TZ
+    bortle = chat["bortle"] if chat else None
+    
+    upsert_chat(message.chat.id, lat, lon, tz_name, bortle=bortle)
+    
+    await message.answer(
+        f"✅ <b>Геопозиция успешно сохранена!</b>\n"
+        f"Координаты: {lat:.4f}, {lon:.4f}\n"
+        f"Часовой пояс остался: <code>{tz_name}</code> (можно изменить через /setloc)\n\n"
+        "Теперь прогнозы будут строиться для этой точки.",
         parse_mode="HTML",
         reply_markup=main_keyboard()
     )
@@ -383,7 +400,6 @@ async def tonight_cmd(message: Message):
     await message.answer(text, parse_mode="HTML")
 
 
-# та же логика, но по кнопке
 @dp.message(F.text == "✨ Прогноз наблюдений на сегодня")
 async def tonight_button(message: Message):
     await tonight_cmd(message)
@@ -452,7 +468,6 @@ async def set_bortle_from_button(message: Message):
 
 @dp.message(F.text == "⬅ Назад")
 async def go_back(message: Message):
-    # возвращаем полноценное стартовое меню
     await start_cmd(message)
 
 
@@ -472,7 +487,6 @@ async def ask_coords(message: Message):
 
 
 def try_parse_coords(text: str):
-    """Пробуем распознать строку как пару координат."""
     cleaned = text.replace(",", " ")
     parts = cleaned.split()
     if len(parts) != 2:
