@@ -159,6 +159,8 @@ def bortle_comment(bortle: int) -> str:
 def get_tonight_window(tz_name: str):
     tz = pytz.timezone(tz_name)
     now = datetime.now(tz)
+    if now.hour < 5:
+        now -= timedelta(days=1)
     start = tz.localize(datetime(now.year, now.month, now.day, 20, 0, 0))
     end = start + timedelta(hours=7)
     return start, end
@@ -189,11 +191,18 @@ def sky_comment(cc: int) -> str:
 def format_tonight(lat: float, lon: float, tz_name: str, bortle: int | None = None) -> str:
     city = LocationInfo(latitude=lat, longitude=lon, timezone=tz_name)
     tz = pytz.timezone(tz_name)
-    today = datetime.now(tz).date()
-    s = sun(city.observer, date=today, tzinfo=tz)
+    now = datetime.now(tz)
+    if now.hour < 5:
+        now -= timedelta(days=1)
+    today = now.date()
 
-    sunset = s["sunset"].strftime("%H:%M")
-    sunrise = s["sunrise"].strftime("%H:%M")
+    try:
+        s = sun(city.observer, date=today, tzinfo=tz)
+        sunset = s["sunset"].strftime("%H:%M")
+        sunrise = s["sunrise"].strftime("%H:%M")
+        sun_text = f"<b>Солнце:</b> закат {sunset}, рассвет {sunrise}"
+    except ValueError:
+        sun_text = "<b>Солнце:</b> период белых ночей или полярного дня"
 
     mp = moon_phase(datetime.now(tz))
     mp_name = moon_phase_name(int(mp))
@@ -219,7 +228,7 @@ def format_tonight(lat: float, lon: float, tz_name: str, bortle: int | None = No
     lines = []
     lines.append("<b>🌌 Небо сегодня</b>")
     lines.append(f"<b>Место:</b> {lat:.4f}, {lon:.4f}  ·  <b>TZ:</b> {tz_name}")
-    lines.append(f"<b>Солнце:</b> закат {sunset}, рассвет {sunrise}")
+    lines.append(sun_text)
     lines.append(
         f"🌙 <b>Луна:</b> {mp_name} (фаза ≈ {int(mp)} дн., освещённость ≈ {illum_percent}%)"
     )
@@ -240,6 +249,8 @@ def format_tonight(lat: float, lon: float, tz_name: str, bortle: int | None = No
 
     for h, cc in items:
         comment = sky_comment(cc)
+        if h == "00:00":
+            lines.append("  ➖➖➖➖➖➖➖➖")
         lines.append(f"  • {h} — облака {cc}% ({comment})")
 
     lines.append("")
